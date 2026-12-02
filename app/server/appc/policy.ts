@@ -6,8 +6,8 @@
 // advertises them as /32 and /128 subnet routes. This module renders the
 // policy pieces that make that work per device:
 //
-//   - one ACL rule per app: src = the enabled devices' tailnet IPs,
-//     dst = the app's learned IPs. Headscale only puts a subnet route in a
+//   - one ACL rule per group: src = the tailnet IPs of devices that have
+//     the group switched on, dst = the learned IPs of every app in it. Headscale only puts a subnet route in a
 //     node's netmap if an ACL lets that node reach it (ReduceRoutes /
 //     CanAccessRoute), so devices without the rule never get the routes.
 //   - autoApprovers.routes entries for each app's address ranges, so the
@@ -26,14 +26,22 @@ export const ACL_END = "// appc:end";
 export const APPROVERS_BEGIN = "// appc:approvers:begin";
 export const APPROVERS_END = "// appc:approvers:end";
 
+export const DEFAULT_GROUP = "default";
+
 export interface AppDefinition {
   domains: string[];
   approve: string[];
+  /** Group the app belongs to; devices are switched per group. */
+  group?: string;
+}
+
+export function groupOf(def: AppDefinition): string {
+  return def.group || DEFAULT_GROUP;
 }
 
 export interface RenderInput {
   apps: Record<string, AppDefinition>;
-  enabled: Record<string, string[]>; // app -> node ids
+  enabled: Record<string, string[]>; // group -> node ids
   learned: Record<string, Record<string, number>>; // app -> ip -> last seen (unix s)
   nodeIps: Record<string, string[]>; // node id -> tailnet IPs
   approver: string;
@@ -77,17 +85,25 @@ function sortIps(ips: string[]): string[] {
   });
 }
 
-/** One ACL rule per app that has both enabled devices and learned IPs. */
+/** One ACL rule per group that has both enabled devices and learned IPs. */
 export function renderAclRules(input: RenderInput): string[] {
+  const groups = new Map<string, Set<string>>();
+  for (const [app, def] of Object.entries(input.apps)) {
+    const ips = groups.get(groupOf(def)) ?? new Set<string>();
+    for (const ip of Object.keys(input.learned[app] ?? {})) ips.add(ip);
+    groups.set(groupOf(def), ips);
+  }
   const rules: string[] = [];
-  for (const app of Object.keys(input.apps).sort()) {
-    const src = (input.enabled[app] ?? []).flatMap((id) => input.nodeIps[id] ?? []).map(hostPrefix);
-    const dst = sortIps(Object.keys(input.learned[app] ?? {})).map((ip) => `${hostPrefix(ip)}:*`);
+  for (const group of [...groups.keys()].sort()) {
+    const src = (input.enabled[group] ?? [])
+      .flatMap((id) => input.nodeIps[id] ?? [])
+      .map(hostPrefix);
+    const dst = sortIps([...groups.get(group)!]).map((ip) => `${hostPrefix(ip)}:*`);
     if (src.length === 0 || dst.length === 0) {
       continue;
     }
     rules.push(
-      `{ "action": "accept", "src": ${JSON.stringify([...new Set(src)].sort())}, "dst": ${JSON.stringify(dst)} }, // ${app}`,
+      `{ "action": "accept", "src": ${JSON.stringify([...new Set(src)].sort())}, "dst": ${JSON.stringify(dst)} }, // group ${group}`,
     );
   }
   return rules;

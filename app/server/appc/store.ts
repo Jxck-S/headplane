@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { AppDefinition } from "./policy";
+import { type AppDefinition, DEFAULT_GROUP, groupOf } from "./policy";
 
 export interface AppcState {
   version: 1;
@@ -18,6 +18,9 @@ export interface AppcState {
   approver: string;
   expireDays: number;
   apps: Record<string, AppDefinition>;
+  /** Group names; "default" always exists. */
+  groups: string[];
+  /** group -> node ids that have the group switched on. */
   enabled: Record<string, string[]>;
   learned: Record<string, Record<string, number>>;
   /** Unix seconds of the last report from the connector. */
@@ -25,6 +28,7 @@ export interface AppcState {
 }
 
 export const APP_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const GROUP_NAME = APP_NAME;
 export const DOMAIN = /^(\*\.)?([a-z0-9-]+\.)+[a-z]{2,}$/;
 
 function emptyState(): AppcState {
@@ -34,6 +38,7 @@ function emptyState(): AppcState {
     approver: "",
     expireDays: 3,
     apps: {},
+    groups: [DEFAULT_GROUP],
     enabled: {},
     learned: {},
     lastReport: null,
@@ -101,7 +106,17 @@ export function pruneLearned(s: AppcState, now = Math.floor(Date.now() / 1000)) 
       if (ts < cutoff) delete s.learned[app][ip];
     }
   }
-  for (const app of Object.keys(s.enabled)) {
-    if (!s.apps[app]) delete s.enabled[app];
+  normalizeGroups(s);
+  for (const group of Object.keys(s.enabled)) {
+    if (!s.groups.includes(group)) delete s.enabled[group];
+  }
+}
+
+/** Ensures "default" exists and every app points at an existing group. */
+export function normalizeGroups(s: AppcState) {
+  if (!Array.isArray(s.groups)) s.groups = [];
+  if (!s.groups.includes(DEFAULT_GROUP)) s.groups.unshift(DEFAULT_GROUP);
+  for (const def of Object.values(s.apps)) {
+    if (!s.groups.includes(groupOf(def))) def.group = DEFAULT_GROUP;
   }
 }

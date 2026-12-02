@@ -1,10 +1,12 @@
 // GET/POST /api/appc/self — lets a tailnet device see and switch its own apps.
 // The caller is identified by the TCP source address, which must be one of
 // a node's tailnet IPs; a device can only change its own entries.
-// POST body: { "apps": { "<app>": true|false, ... } }
+// POST body: { "on": true|false }                 (every group)
+//        or: { "groups": { "<group>": true|false } }
 import { data } from "react-router";
 
 import { syncPolicy } from "~/server/appc/service";
+import { normalizeGroups } from "~/server/appc/store";
 import { authContext } from "~/server/context";
 
 import type { Route } from "./+types/api-self";
@@ -23,18 +25,15 @@ async function caller(request: Request, context: Route.LoaderArgs["context"]) {
 
 function view(
   node: { id: string; givenName: string; name: string },
-  state: {
-    apps: Record<string, unknown>;
-    enabled: Record<string, string[]>;
-  },
+  state: { groups: string[]; enabled: Record<string, string[]> },
 ) {
+  const groups = Object.fromEntries(
+    state.groups.map((g) => [g, (state.enabled[g] ?? []).includes(node.id)]),
+  );
   return {
     node: { id: node.id, name: node.givenName || node.name },
-    apps: Object.fromEntries(
-      Object.keys(state.apps)
-        .sort()
-        .map((app) => [app, (state.enabled[app] ?? []).includes(node.id)]),
-    ),
+    on: Object.values(groups).some(Boolean),
+    groups,
   };
 }
 
@@ -46,19 +45,24 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 export async function action({ request, context }: Route.ActionArgs) {
   if (request.method !== "POST") throw data({ error: "method not allowed" }, 405);
   const { api, node } = await caller(request, context);
-  let body: { apps?: Record<string, boolean> };
+  let body: { on?: boolean; groups?: Record<string, boolean> };
   try {
     body = await request.json();
   } catch {
     throw data({ error: "invalid JSON" }, 400);
   }
   const state = await appcStore(context).update((s) => {
-    for (const [app, on] of Object.entries(body.apps ?? {})) {
-      if (!s.apps[app]) continue;
-      const set = new Set(s.enabled[app] ?? []);
+    normalizeGroups(s);
+    const changes =
+      typeof body.on === "boolean"
+        ? Object.fromEntries(s.groups.map((g) => [g, body.on as boolean]))
+        : (body.groups ?? {});
+    for (const [group, on] of Object.entries(changes)) {
+      if (!s.groups.includes(group)) continue;
+      const set = new Set(s.enabled[group] ?? []);
       if (on) set.add(node.id);
       else set.delete(node.id);
-      s.enabled[app] = [...set].sort();
+      s.enabled[group] = [...set].sort();
     }
   });
   const result = await syncPolicy(api, state);

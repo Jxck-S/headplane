@@ -1,5 +1,5 @@
-import { useFetcher } from "react-router";
-import { data } from "react-router";
+import { useState } from "react";
+import { data, useFetcher } from "react-router";
 
 import Button from "~/components/button";
 import Code from "~/components/code";
@@ -9,8 +9,9 @@ import Switch from "~/components/switch";
 import TableList from "~/components/table-list";
 import Text from "~/components/text";
 import Title from "~/components/title";
+import { DEFAULT_GROUP, groupOf } from "~/server/appc/policy";
 import { analyzePolicy, initializeMarkers, readPolicy, syncPolicy } from "~/server/appc/service";
-import { APP_NAME, DOMAIN, pruneLearned } from "~/server/appc/store";
+import { APP_NAME, DOMAIN, GROUP_NAME, normalizeGroups, pruneLearned } from "~/server/appc/store";
 import { authContext, requestApiContext } from "~/server/context";
 import { Capabilities } from "~/server/web/roles";
 import cn from "~/utils/cn";
@@ -34,39 +35,43 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const view = structuredClone(state);
   pruneLearned(view);
 
+  const apps = Object.entries(view.apps)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, def]) => ({
+      name,
+      group: groupOf(def),
+      domains: def.domains,
+      approve: def.approve,
+      learned: Object.keys(view.learned[name] ?? {}).length,
+    }));
+
   return {
     canWrite,
     token: canWrite ? state.token : null,
     approver: state.approver,
     expireDays: state.expireDays,
     lastReport: state.lastReport,
-    apps: Object.entries(view.apps)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, def]) => ({
-        name,
-        domains: def.domains,
-        approve: def.approve,
-        learned: Object.keys(view.learned[name] ?? {}).length,
-        enabled: view.enabled[name] ?? [],
-      })),
+    groups: view.groups.map((g) => ({
+      name: g,
+      apps: apps.filter((a) => a.group === g).map((a) => a.name),
+      enabled: view.enabled[g] ?? [],
+    })),
+    apps,
     nodes: nodes
-      .map((n) => ({
-        id: n.id,
-        name: n.givenName || n.name,
-        user: n.user?.name ?? "",
-        online: n.online,
-      }))
+      .map((n) => ({ id: n.id, name: n.givenName || n.name, user: n.user?.name ?? "" }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     policy: { writable: policy.writable, ...analyzePolicy(policy.text) },
   };
 }
 
-function lines(v: FormDataEntryValue | null): string[] {
+function list(v: FormDataEntryValue | null): string[] {
   return String(v ?? "")
     .split(/[\s,]+/)
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 }
+
+const CIDR = /^[0-9a-f.:]+\/\d{1,3}$/;
 
 export async function action({ request, context }: Route.ActionArgs) {
   const auth = context.get(authContext);
@@ -88,37 +93,59 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   let error: string | null = null;
   const state = await store.update((s) => {
+    normalizeGroups(s);
     switch (intent) {
       case "toggle": {
-        const app = String(form.get("app"));
+        const group = String(form.get("group"));
         const node = String(form.get("node"));
-        if (!s.apps[app]) return;
-        const set = new Set(s.enabled[app] ?? []);
+        if (!s.groups.includes(group)) return;
+        const set = new Set(s.enabled[group] ?? []);
         if (form.get("on") === "true") set.add(node);
         else set.delete(node);
-        s.enabled[app] = [...set].sort();
+        s.enabled[group] = [...set].sort();
         return;
       }
       case "save-app": {
         const name = String(form.get("name") ?? "")
           .trim()
           .toLowerCase();
-        const domains = lines(form.get("domains"));
-        const approve = lines(form.get("approve"));
+        const group = String(form.get("group") ?? DEFAULT_GROUP);
+        const domains = list(form.get("domains"));
+        const approve = list(form.get("approve"));
         if (!APP_NAME.test(name)) error = "App name: lowercase letters, digits and dashes.";
         else if (domains.length === 0) error = "Add at least one domain.";
         else if (domains.some((d) => !DOMAIN.test(d)))
           error = `Invalid domain: ${domains.find((d) => !DOMAIN.test(d))}`;
-        else if (approve.some((r) => !/^[0-9a-f.:]+\/\d{1,3}$/.test(r)))
-          error = `Invalid range: ${approve.find((r) => !/^[0-9a-f.:]+\/\d{1,3}$/.test(r))}`;
-        else s.apps[name] = { domains, approve };
+        else if (approve.some((r) => !CIDR.test(r)))
+          error = `Invalid range: ${approve.find((r) => !CIDR.test(r))}`;
+        else
+          s.apps[name] = {
+            domains,
+            approve,
+            group: s.groups.includes(group) ? group : DEFAULT_GROUP,
+          };
         return;
       }
       case "delete-app": {
         const name = String(form.get("name"));
         delete s.apps[name];
-        delete s.enabled[name];
         delete s.learned[name];
+        return;
+      }
+      case "add-group": {
+        const name = String(form.get("name") ?? "")
+          .trim()
+          .toLowerCase();
+        if (!GROUP_NAME.test(name)) error = "Group name: lowercase letters, digits and dashes.";
+        else if (!s.groups.includes(name)) s.groups.push(name);
+        return;
+      }
+      case "delete-group": {
+        const name = String(form.get("name"));
+        if (name === DEFAULT_GROUP) return;
+        s.groups = s.groups.filter((g) => g !== name);
+        delete s.enabled[name];
+        normalizeGroups(s); // its apps move to default
         return;
       }
       case "settings": {
@@ -137,40 +164,90 @@ export async function action({ request, context }: Route.ActionArgs) {
   return { ok: !("message" in r), message: "message" in r ? r.message : null };
 }
 
-const textarea = cn(
+const field = cn(
   "w-full rounded-lg border px-3 py-2 font-mono text-sm",
   "border-mist-200 bg-white dark:border-mist-800 dark:bg-mist-900",
 );
 
-function AppForm(props: {
-  app?: { name: string; domains: string[]; approve: string[] };
-  disabled: boolean;
-}) {
+function GroupSwitch(props: { group: string; node: string; on: boolean; disabled: boolean }) {
+  const fetcher = useFetcher();
+  const on = fetcher.formData ? fetcher.formData.get("on") === "true" : props.on;
+  return (
+    <Switch
+      checked={on}
+      className="data-[checked]:bg-indigo-600 dark:data-[checked]:bg-indigo-500"
+      disabled={props.disabled}
+      label={`${props.group} for node ${props.node}`}
+      onCheckedChange={(v) =>
+        fetcher.submit(
+          { intent: "toggle", group: props.group, node: props.node, on: String(v) },
+          { method: "POST" },
+        )
+      }
+    />
+  );
+}
+
+function ConfirmButton(props: { label: string; disabled: boolean; onConfirm: () => void }) {
+  const [armed, setArmed] = useState(false);
+  return armed ? (
+    <span className="flex gap-2">
+      <Button onClick={props.onConfirm} variant="danger">
+        Confirm
+      </Button>
+      <Button onClick={() => setArmed(false)}>Cancel</Button>
+    </span>
+  ) : (
+    <Button disabled={props.disabled} onClick={() => setArmed(true)} variant="ghost">
+      {props.label}
+    </Button>
+  );
+}
+
+type AppView = {
+  name: string;
+  group: string;
+  domains: string[];
+  approve: string[];
+  learned: number;
+};
+
+function AppForm(props: { app?: AppView; groups: string[]; disabled: boolean }) {
   const fetcher = useFetcher<typeof action>();
   return (
-    <fetcher.Form method="POST" className="flex flex-col gap-2">
-      <input type="hidden" name="intent" value="save-app" />
+    <fetcher.Form className="flex flex-col gap-3" method="POST">
+      <input name="intent" type="hidden" value="save-app" />
       {props.app ? (
-        <input type="hidden" name="name" value={props.app.name} />
+        <input name="name" type="hidden" value={props.app.name} />
       ) : (
         <Input label="Name" name="name" placeholder="claude" required />
       )}
-      <label className="text-sm font-medium">
-        Domains (exact name, or *.example.com for the domain and all subdomains)
+      <label className="flex flex-col gap-1 text-sm font-medium">
+        Group
+        <select className={field} defaultValue={props.app?.group ?? DEFAULT_GROUP} name="group">
+          {props.groups.map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex flex-col gap-1 text-sm font-medium">
+        Domains — one per line; <Code>*.example.com</Code> covers the domain and all subdomains
         <textarea
-          className={textarea}
+          className={field}
           defaultValue={props.app?.domains.join("\n")}
           name="domains"
-          rows={3}
+          rows={Math.max(3, (props.app?.domains.length ?? 0) + 1)}
         />
       </label>
-      <label className="text-sm font-medium">
-        Auto-approve ranges (CIDRs the learned IPs fall in)
+      <label className="flex flex-col gap-1 text-sm font-medium">
+        Auto-approve ranges — CIDRs the learned IPs fall in
         <textarea
-          className={textarea}
+          className={field}
           defaultValue={props.app?.approve.join("\n")}
           name="approve"
-          rows={2}
+          rows={Math.max(2, (props.app?.approve.length ?? 0) + 1)}
         />
       </label>
       {fetcher.data && !fetcher.data.ok && (
@@ -185,36 +262,19 @@ function AppForm(props: {
   );
 }
 
-function Toggle(props: { app: string; node: string; on: boolean; disabled: boolean }) {
-  const fetcher = useFetcher();
-  const pending = fetcher.formData ? fetcher.formData.get("on") === "true" : props.on;
-  return (
-    <Switch
-      checked={pending}
-      disabled={props.disabled}
-      label={`${props.app} for node ${props.node}`}
-      onCheckedChange={(on) =>
-        fetcher.submit(
-          { intent: "toggle", app: props.app, node: props.node, on: String(on) },
-          { method: "POST" },
-        )
-      }
-    />
-  );
-}
-
 export default function Page({ loaderData: d }: Route.ComponentProps) {
   const fetcher = useFetcher<typeof action>();
   const ro = !d.canWrite;
+  const groupNames = d.groups.map((g) => g.name);
+  const single = d.groups.length === 1;
 
   return (
     <div className="flex max-w-(--breakpoint-lg) flex-col gap-8">
       <div className="flex flex-col sm:w-2/3">
         <Title>App Connectors</Title>
         <Text>
-          Send chosen apps through a connector node by domain. The connector learns each app's IPs
-          from tailnet DNS and advertises them as routes; only the devices switched on below receive
-          those routes, everything else is unaffected.
+          Send chosen apps out through a connector node, by domain. Switch a device on to route its
+          app traffic through the connector; LAN and everything else work the same either way.
         </Text>
       </div>
 
@@ -258,82 +318,130 @@ export default function Page({ loaderData: d }: Route.ComponentProps) {
 
       <section className="flex flex-col gap-2">
         <h2 className="text-lg font-semibold">Devices</h2>
-        {d.apps.length === 0 ? (
-          <Text>No apps yet. Add one below.</Text>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left">
-                  <th className="p-2">Device</th>
-                  {d.apps.map((a) => (
-                    <th className="p-2 font-mono" key={a.name}>
-                      {a.name}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {d.nodes.map((n) => (
-                  <tr className="border-t border-mist-200 dark:border-mist-800" key={n.id}>
-                    <td className="p-2">
-                      {n.name} <span className="text-mist-500">{n.user}</span>
-                    </td>
-                    {d.apps.map((a) => (
-                      <td className="p-2" key={a.name}>
-                        <Toggle
-                          app={a.name}
-                          disabled={ro}
-                          node={n.id}
-                          on={a.enabled.includes(n.id)}
-                        />
-                      </td>
-                    ))}
-                  </tr>
+        <TableList>
+          <TableList.Item className="px-4 text-sm font-medium text-mist-500">
+            <span>Device</span>
+            <span className="flex gap-8">
+              {d.groups.map((g) => (
+                <span className="w-24 text-right" key={g.name} title={g.apps.join(", ")}>
+                  {single ? "Connector" : g.name}
+                </span>
+              ))}
+            </span>
+          </TableList.Item>
+          {d.nodes.map((n) => (
+            <TableList.Item className="px-4" key={n.id}>
+              <span>
+                {n.name} <span className="text-sm text-mist-500">{n.user}</span>
+              </span>
+              <span className="flex gap-8">
+                {d.groups.map((g) => (
+                  <span className="flex w-24 justify-end" key={g.name}>
+                    <GroupSwitch
+                      disabled={ro}
+                      group={g.name}
+                      node={n.id}
+                      on={g.enabled.includes(n.id)}
+                    />
+                  </span>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+              </span>
+            </TableList.Item>
+          ))}
+        </TableList>
+        <Text className="text-sm text-mist-500">
+          {single
+            ? `Routes ${d.apps.map((a) => a.name).join(", ") || "no apps yet"}.`
+            : d.groups.map((g) => `${g.name}: ${g.apps.join(", ") || "empty"}`).join(" · ")}
+        </Text>
       </section>
 
       <section className="flex flex-col gap-2">
         <h2 className="text-lg font-semibold">Apps</h2>
         <TableList>
           {d.apps.map((a) => (
-            <TableList.Item className="flex-col items-stretch gap-2 p-4" key={a.name}>
-              <div className="flex items-center justify-between">
-                <span className="font-mono font-semibold">{a.name}</span>
-                <span className="text-sm text-mist-500">
-                  {a.learned} learned IP{a.learned === 1 ? "" : "s"} · {a.enabled.length} device
-                  {a.enabled.length === 1 ? "" : "s"}
-                </span>
-              </div>
-              <AppForm app={a} disabled={ro} />
-              <div>
-                <Button
-                  disabled={ro}
-                  onClick={() =>
-                    fetcher.submit({ intent: "delete-app", name: a.name }, { method: "POST" })
-                  }
-                  variant="danger"
-                >
-                  Delete {a.name}
-                </Button>
-              </div>
+            <TableList.Item className="block p-0" key={a.name}>
+              <details className="group">
+                <summary className="flex cursor-pointer items-center justify-between p-4">
+                  <span>
+                    <span className="font-mono font-semibold">{a.name}</span>
+                    <span className="ml-3 text-sm text-mist-500">
+                      {a.domains.slice(0, 3).join(", ")}
+                      {a.domains.length > 3 ? ` +${a.domains.length - 3}` : ""}
+                    </span>
+                  </span>
+                  <span className="text-sm text-mist-500">
+                    {!single && `${a.group} · `}
+                    {a.learned} IP{a.learned === 1 ? "" : "s"}
+                  </span>
+                </summary>
+                <div className="flex flex-col gap-3 px-4 pb-4">
+                  <AppForm app={a} disabled={ro} groups={groupNames} />
+                  <div>
+                    <ConfirmButton
+                      disabled={ro}
+                      label={`Delete ${a.name}`}
+                      onConfirm={() =>
+                        fetcher.submit({ intent: "delete-app", name: a.name }, { method: "POST" })
+                      }
+                    />
+                  </div>
+                </div>
+              </details>
             </TableList.Item>
           ))}
-          <TableList.Item className="flex-col items-stretch gap-2 p-4">
-            <span className="font-semibold">New app</span>
-            <AppForm disabled={ro} />
+          <TableList.Item className="block p-0">
+            <details>
+              <summary className="cursor-pointer p-4 font-semibold">Add an app</summary>
+              <div className="px-4 pb-4">
+                <AppForm disabled={ro} groups={groupNames} />
+              </div>
+            </details>
           </TableList.Item>
         </TableList>
       </section>
 
       <section className="flex flex-col gap-2">
+        <h2 className="text-lg font-semibold">Groups</h2>
+        <Text className="text-sm text-mist-500">
+          Devices are switched per group. Everything starts in <Code>default</Code>; add groups only
+          if you want to switch some apps separately.
+        </Text>
+        <TableList>
+          {d.groups.map((g) => (
+            <TableList.Item className="px-4" key={g.name}>
+              <span>
+                <span className="font-mono">{g.name}</span>
+                <span className="ml-3 text-sm text-mist-500">
+                  {g.apps.join(", ") || "no apps"} · {g.enabled.length} device
+                  {g.enabled.length === 1 ? "" : "s"} on
+                </span>
+              </span>
+              {g.name !== DEFAULT_GROUP && (
+                <ConfirmButton
+                  disabled={ro}
+                  label="Delete"
+                  onConfirm={() =>
+                    fetcher.submit({ intent: "delete-group", name: g.name }, { method: "POST" })
+                  }
+                />
+              )}
+            </TableList.Item>
+          ))}
+        </TableList>
+        <fetcher.Form className="flex items-end gap-2 sm:w-2/3" method="POST">
+          <input name="intent" type="hidden" value="add-group" />
+          <Input label="New group" name="name" placeholder="streaming" />
+          <Button disabled={ro} type="submit">
+            Add
+          </Button>
+        </fetcher.Form>
+      </section>
+
+      <section className="flex flex-col gap-2">
         <h2 className="text-lg font-semibold">Connector</h2>
         <fetcher.Form className="flex flex-col gap-2 sm:w-2/3" method="POST">
-          <input type="hidden" name="intent" value="settings" />
+          <input name="intent" type="hidden" value="settings" />
           <Input
             defaultValue={d.approver}
             label="Auto-approver (e.g. jack@ or tag:connector)"
@@ -358,8 +466,8 @@ export default function Page({ loaderData: d }: Route.ComponentProps) {
           <Text>
             Connector token: <Code>{d.token}</Code>. The connector calls{" "}
             <Code>GET api/appc/config</Code> and <Code>POST api/appc/learned</Code> with{" "}
-            <Code>Authorization: Bearer &lt;token&gt;</Code>. Devices can read and switch their own
-            apps at <Code>api/appc/self</Code> from their tailnet IP.
+            <Code>Authorization: Bearer &lt;token&gt;</Code>. Devices switch themselves with{" "}
+            <Code>POST api/appc/self</Code> <Code>{'{"on": true}'}</Code> from their tailnet IP.
           </Text>
         )}
       </section>
