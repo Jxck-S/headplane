@@ -10,6 +10,7 @@ import {
   Settings,
   Sun,
   Users,
+  Waypoints,
 } from "lucide-react";
 import { NavLink, unstable_useRoute as useRoute, useLocation, useSubmit } from "react-router";
 
@@ -44,6 +45,7 @@ const tabs = [
   { to: "/machines", icon: Server, label: "Machines", key: "machines" },
   { to: "/users", icon: Users, label: "Users", key: "users" },
   { to: "/acls", icon: Lock, label: "Access Control", key: "policy" },
+  { to: "/app-connectors", icon: Waypoints, label: "App Connectors", key: "policy" },
   { to: "/dns", icon: Globe, label: "DNS", key: "dns" },
   { to: "/settings", icon: Settings, label: "Settings", key: "settings" },
 ] as const;
