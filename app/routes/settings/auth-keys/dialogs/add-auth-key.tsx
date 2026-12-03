@@ -154,7 +154,7 @@ export default function AddAuthKey({
               description={
                 selfServiceOnly
                   ? "You can only create keys for your own user."
-                  : "Machines will belong to this user when they authenticate."
+                  : "Nodes will belong to this user when they authenticate."
               }
               disabled={selfServiceOnly}
               required

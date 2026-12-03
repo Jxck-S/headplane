@@ -103,7 +103,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   } catch (error) {
     log.warn("api", "Failed to fetch Headscale API data: %s", String(error));
     apiError =
-      "Could not connect to the Headscale API. Headscale user data and machine information are unavailable.";
+      "Could not connect to the Headscale API. Headscale user data and node information are unavailable.";
   }
 
   const useGravatar = config.oidc?.profile_picture_source === "gravatar";

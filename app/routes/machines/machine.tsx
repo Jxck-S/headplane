@@ -39,7 +39,7 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   const headscaleLiveStore = context.get(headscaleLiveStoreContext);
 
   if (!params.id) {
-    throw new Error("No machine ID provided");
+    throw new Error("No node ID provided");
   }
 
   if (params.id.endsWith(".ico")) {
@@ -129,7 +129,7 @@ export default function Page({
     <div>
       <p className="text-md mb-8">
         <Link className="font-medium" to="/machines">
-          All Machines
+          All Nodes
         </Link>
         <span className="mx-2">/</span>
         {node.givenName}
@@ -159,7 +159,7 @@ export default function Page({
         <div className="border-r border-mist-100 p-2 pr-4 dark:border-mist-800">
           <span className="flex items-center gap-x-1 text-sm text-mist-600 dark:text-mist-300">
             Managed by
-            <Tooltip content="By default, a machine’s permissions match its creator’s.">
+            <Tooltip content="By default, a node’s permissions match its creator’s.">
               <Info className="p-1" />
             </Tooltip>
           </span>
@@ -199,7 +199,7 @@ export default function Page({
         <div>
           <span className="flex items-center gap-x-1 text-mist-600 dark:text-mist-300">
             Approved
-            <Tooltip content="Traffic to these routes are being routed through this machine.">
+            <Tooltip content="Traffic to these routes are being routed through this node.">
               <Info className="h-3.5 w-3.5" />
             </Tooltip>
           </span>
@@ -225,7 +225,7 @@ export default function Page({
         <div>
           <span className="flex items-center gap-x-1 text-mist-600 dark:text-mist-300">
             Awaiting Approval
-            <Tooltip content="This machine is advertising these routes, but they must be approved before traffic will be routed to them.">
+            <Tooltip content="This node is advertising these routes, but they must be approved before traffic will be routed to them.">
               <Info className="h-3.5 w-3.5" />
             </Tooltip>
           </span>
@@ -251,7 +251,7 @@ export default function Page({
         <div>
           <span className="flex items-center gap-x-1 text-mist-600 dark:text-mist-300">
             Exit Node
-            <Tooltip content="Whether this machine can act as an exit node for your tailnet.">
+            <Tooltip content="Whether this node can act as an exit node for your tailnet.">
               <Info className="h-3.5 w-3.5" />
             </Tooltip>
           </span>
@@ -279,9 +279,9 @@ export default function Page({
           </Button>
         </div>
       </Card>
-      <h2 className="text-xl font-medium">Machine Details</h2>
+      <h2 className="text-xl font-medium">Node Details</h2>
       <p className="mb-4">
-        Information about this machine’s network. Used to debug connection issues.
+        Information about this node’s network. Used to debug connection issues.
       </p>
       <Card
         className="grid w-full max-w-full grid-cols-1 gap-y-2 sm:gap-x-12 lg:grid-cols-2"
@@ -292,10 +292,10 @@ export default function Page({
             name="Creator"
             value={node.user ? getUserDisplayName(node.user) : "Tag-owned"}
           />
-          <Attribute name="Machine name" value={node.givenName} />
+          <Attribute name="Node name" value={node.givenName} />
           <Attribute
             name="OS hostname"
-            tooltip="OS hostname is published by the machine’s operating system and is used as the default name for the machine."
+            tooltip="OS hostname is published by the node’s operating system and is used as the default name for the node."
             value={node.name}
           />
           {stats ? (
@@ -306,13 +306,13 @@ export default function Page({
           ) : undefined}
           <Attribute
             name="ID"
-            tooltip="ID for this machine. Used in the Headscale API."
+            tooltip="ID for this node. Used in the Headscale API."
             value={node.id}
           />
           <Attribute
             isCopyable
             name="Node key"
-            tooltip="Public key which uniquely identifies this machine."
+            tooltip="Public key which uniquely identifies this node."
             value={node.nodeKey}
           />
           <Attribute name="Created" value={new Date(node.createdAt).toLocaleString()} />
@@ -335,26 +335,26 @@ export default function Page({
           <Attribute
             isCopyable
             name="Tailscale IPv4"
-            tooltip="This machine’s IPv4 address within your tailnet (your private Tailscale network)."
+            tooltip="This node’s IPv4 address within your tailnet (your private Tailscale network)."
             value={getIpv4Address(node.ipAddresses)}
           />
           <Attribute
             isCopyable
             name="Tailscale IPv6"
-            tooltip="This machine’s IPv6 address within your tailnet (your private Tailscale network). Connections within your tailnet support IPv6 even if your ISP does not."
+            tooltip="This node’s IPv6 address within your tailnet (your private Tailscale network). Connections within your tailnet support IPv6 even if your ISP does not."
             value={getIpv6Address(node.ipAddresses)}
           />
           <Attribute
             isCopyable
             name="Short domain"
-            tooltip="Users of your tailnet can use this DNS short name to access this machine."
+            tooltip="Users of your tailnet can use this DNS short name to access this node."
             value={node.givenName}
           />
           {magic ? (
             <Attribute
               isCopyable
               name="Full domain"
-              tooltip="Users of your tailnet can use this DNS name to access this machine."
+              tooltip="Users of your tailnet can use this DNS name to access this node."
               value={`${node.givenName}.${magic}`}
             />
           ) : undefined}
@@ -368,12 +368,12 @@ export default function Page({
               </p>
               <Attribute
                 name="Varies"
-                tooltip="Whether the machine is behind a difficult NAT that varies the machine’s IP address depending on the destination."
+                tooltip="Whether the node is behind a difficult NAT that varies the node’s IP address depending on the destination."
                 value={stats.NetInfo?.MappingVariesByDestIP ? "Yes" : "No"}
               />
               <Attribute
                 name="Hairpinning"
-                tooltip="Whether the machine needs to traverse NATs with hairpinning."
+                tooltip="Whether the node needs to traverse NATs with hairpinning."
                 value={stats.NetInfo?.HairPinning ? "Yes" : "No"}
               />
               <Attribute name="IPv6" value={stats.NetInfo?.WorkingIPv6 ? "Yes" : "No"} />

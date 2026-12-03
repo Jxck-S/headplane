@@ -131,8 +131,8 @@ export default function TagsGroupsEditor({
       <Section
         description={
           <>
-            Tags identify machines by role instead of by owner. A tag must be declared here before
-            it can be assigned to a node — see the{" "}
+            Tags identify nodes by role instead of by owner. A tag must be declared here before it
+            can be assigned to a node — see the{" "}
             <Link external styled to="https://tailscale.com/kb/1068/acl-tags">
               Tailscale tag documentation
             </Link>
@@ -158,7 +158,7 @@ export default function TagsGroupsEditor({
                     <span className="font-mono text-sm">{name}</span>
                     <span className="text-xs opacity-60">
                       {usedBy.length === 0
-                        ? "Not assigned to any machine"
+                        ? "Not assigned to any node"
                         : `${usedBy.length} machine${usedBy.length === 1 ? "" : "s"}: ${usedBy.join(", ")}`}
                     </span>
                   </div>

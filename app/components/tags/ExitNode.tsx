@@ -14,11 +14,11 @@ export function ExitNodeTag({ isEnabled }: ExitNodeTagProps) {
     <Tooltip
       content={
         isEnabled ? (
-          <>This machine is acting as an exit node.</>
+          <>This node is acting as an exit node.</>
         ) : (
           <>
-            This machine is requesting to be used as an exit node. Review this from the "Edit route
-            settings..." option in the machine's menu.
+            This node is requesting to be used as an exit node. Review this from the "Edit route
+            settings..." option in the node's menu.
           </>
         )
       }

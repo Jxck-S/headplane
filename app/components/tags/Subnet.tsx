@@ -14,11 +14,11 @@ export function SubnetTag({ isEnabled }: SubnetTagProps) {
     <Tooltip
       content={
         isEnabled ? (
-          <>This machine advertises subnet routes.</>
+          <>This node advertises subnet routes.</>
         ) : (
           <>
-            This machine has unadvertised subnet routes. Review this from the "Edit route
-            settings..." option in the machine's menu.
+            This node has unadvertised subnet routes. Review this from the "Edit route settings..."
+            option in the node's menu.
           </>
         )
       }

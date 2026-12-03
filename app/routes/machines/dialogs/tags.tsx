@@ -82,7 +82,7 @@ export default function Tags({ machine, isOpen, setIsOpen, existingTags, policyT
       >
         <Title>Edit ACL tags for {machine.givenName}</Title>
         <Text>
-          ACL tags can be used to reference machines in your ACL policies. See the{" "}
+          ACL tags can be used to reference nodes in your ACL policies. See the{" "}
           <Link external styled to="https://tailscale.com/kb/1068/acl-tags">
             Tailscale documentation
           </Link>{" "}
@@ -97,7 +97,7 @@ export default function Tags({ machine, isOpen, setIsOpen, existingTags, policyT
           {tags.length === 0 ? (
             <TableList.Item className="flex flex-col items-center gap-2.5 py-4 opacity-70">
               <TagsIcon />
-              <p className="font-semibold">No tags are set on this machine</p>
+              <p className="font-semibold">No tags are set on this node</p>
             </TableList.Item>
           ) : (
             tags.map((item) => (
@@ -174,7 +174,7 @@ export default function Tags({ machine, isOpen, setIsOpen, existingTags, policyT
         ) : null}
         <p className="mt-2 text-sm opacity-50">
           Not seeing the tags you expect? Tags need to be defined in your access control policy
-          before they can be assigned to machines.
+          before they can be assigned to nodes.
         </p>
       </DialogPanel>
     </Dialog>

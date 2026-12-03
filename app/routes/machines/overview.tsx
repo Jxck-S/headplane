@@ -242,7 +242,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
     <>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col">
-          <h1 className="mb-2 text-2xl font-medium">Machines</h1>
+          <h1 className="mb-2 text-2xl font-medium">Nodes</h1>
           <p>
             Manage the devices connected to your Tailnet.{" "}
             <Link external styled to="https://tailscale.com/kb/1372/manage-devices">
@@ -260,7 +260,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="relative w-64">
           <Input
-            label="Search machines"
+            label="Search nodes"
             labelHidden
             maxLength={100}
             onChange={setSearchQuery}
@@ -287,8 +287,8 @@ export default function Page({ loaderData }: Route.ComponentProps) {
         <MachineFilters users={loaderData.users} populatedNodes={loaderData.populatedNodes} />
         <span className="ml-auto text-sm whitespace-nowrap text-mist-500">
           {searchQuery || hasActiveFilters
-            ? `Showing ${filteredAndSortedNodes.length} of ${loaderData.populatedNodes.length} machines`
-            : `${loaderData.populatedNodes.length} machines`}
+            ? `Showing ${filteredAndSortedNodes.length} of ${loaderData.populatedNodes.length} nodes`
+            : `${loaderData.populatedNodes.length} nodes`}
         </span>
       </div>
       <div className="overflow-x-auto">
@@ -445,7 +445,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
                   className="py-8 text-center text-mist-500"
                   colSpan={loaderData.agent !== undefined ? 6 : 5}
                 >
-                  No machines match the current filters
+                  No nodes match the current filters
                 </td>
               </tr>
             ) : (
@@ -460,7 +460,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
                   }
                   isDisabled={
                     loaderData.writable
-                      ? false // If the user has write permissions, they can edit all machines
+                      ? false // If the user has write permissions, they can edit all nodes
                       : node.user?.id !== loaderData.headscaleUserId
                   }
                   key={node.id}
@@ -480,5 +480,5 @@ export default function Page({ loaderData }: Route.ComponentProps) {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
-  return <PageError error={error} page="Machines" />;
+  return <PageError error={error} page="Nodes" />;
 }

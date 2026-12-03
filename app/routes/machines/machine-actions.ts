@@ -27,7 +27,7 @@ export async function machineAction({ request, context }: Route.ActionArgs) {
   // Fast track register since it doesn't require an existing machine
   if (action === "register") {
     if (!auth.can(principal, Capabilities.write_machines)) {
-      throw data("You do not have permission to manage machines", {
+      throw data("You do not have permission to manage nodes", {
         status: 403,
       });
     }
@@ -68,13 +68,13 @@ export async function machineAction({ request, context }: Route.ActionArgs) {
 
   const node = await api.nodes.get(nodeId);
   if (!node) {
-    throw data(`Machine with ID ${nodeId} not found`, {
+    throw data(`Node with ID ${nodeId} not found`, {
       status: 404,
     });
   }
 
   if (!auth.canManageNode(principal, node)) {
-    throw data("You do not have permission to act on this machine", {
+    throw data("You do not have permission to act on this node", {
       status: 403,
     });
   }
@@ -91,14 +91,14 @@ export async function machineAction({ request, context }: Route.ActionArgs) {
       const name = String(formData.get("name"));
       if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name.toLowerCase())) {
         throw data(
-          "Machine names must be valid DNS labels: lowercase letters, numbers, and hyphens only, and must start and end with a letter or number.",
+          "Node names must be valid DNS labels: lowercase letters, numbers, and hyphens only, and must start and end with a letter or number.",
           { status: 400 },
         );
       }
 
       await api.nodes.rename(nodeId, name);
       await headscaleLiveStore.refresh(nodesResource, api);
-      return { message: "Machine renamed" };
+      return { message: "Node renamed" };
     }
 
     case "delete": {
@@ -110,14 +110,14 @@ export async function machineAction({ request, context }: Route.ActionArgs) {
     case "expire": {
       await api.nodes.expire(nodeId);
       await headscaleLiveStore.refresh(nodesResource, api);
-      return { message: "Machine expired" };
+      return { message: "Node expired" };
     }
 
     case "toggle_expiry": {
       const disableExpiry = String(formData.get("disableExpiry")) === "true";
       await api.nodes.toggleExpiry(nodeId, disableExpiry);
       await headscaleLiveStore.refresh(nodesResource, api);
-      return { message: "Machine expired" };
+      return { message: "Node expired" };
     }
 
     case "update_tags": {
@@ -143,7 +143,7 @@ export async function machineAction({ request, context }: Route.ActionArgs) {
               success: false as const,
               error:
                 extractApiErrorMessage(error.data) ??
-                "One or more tags are not defined in your ACL policy. Please add them to your policy before assigning them to a machine.",
+                "One or more tags are not defined in your ACL policy. Please add them to your policy before assigning them to a node.",
             },
             { status: 400 },
           );
@@ -219,7 +219,7 @@ export async function machineAction({ request, context }: Route.ActionArgs) {
       }
       await api.nodes.reassignUser(nodeId, user);
       await headscaleLiveStore.refresh(nodesResource, api);
-      return { message: "Machine reassigned" };
+      return { message: "Node reassigned" };
     }
 
     default:

@@ -40,7 +40,7 @@ export default function Routes({ node, isOpen, setIsOpen }: RoutesProps) {
           {subnets.length === 0 ? (
             <TableList.Item className="flex flex-col items-center gap-2.5 py-4 opacity-70">
               <RouteOff />
-              <p className="font-semibold">No routes are advertised by this machine</p>
+              <p className="font-semibold">No routes are advertised by this node</p>
             </TableList.Item>
           ) : undefined}
           {subnets.map((route) => (
@@ -66,7 +66,7 @@ export default function Routes({ node, isOpen, setIsOpen }: RoutesProps) {
         </TableList>
         <Text className="mt-8 font-bold">Exit nodes</Text>
         <Text>
-          Allow your network to route internet traffic through this machine.{" "}
+          Allow your network to route internet traffic through this node.{" "}
           <Link external styled to="https://tailscale.com/kb/1103/exit-nodes">
             Learn More
           </Link>
@@ -75,7 +75,7 @@ export default function Routes({ node, isOpen, setIsOpen }: RoutesProps) {
           {node.customRouting.exitRoutes.length === 0 ? (
             <TableList.Item className="flex flex-col items-center gap-2.5 py-4 opacity-70">
               <GlobeLock />
-              <p className="font-semibold">This machine is not an exit node</p>
+              <p className="font-semibold">This node is not an exit node</p>
             </TableList.Item>
           ) : (
             <TableList.Item>

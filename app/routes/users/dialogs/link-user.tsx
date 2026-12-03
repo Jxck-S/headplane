@@ -26,8 +26,8 @@ export default function LinkUser({
       <DialogPanel>
         <Title>Link Headscale user for {displayName}</Title>
         <Text className="mb-6">
-          Select which Headscale user this identity should be linked to. This controls which
-          machines they can manage and enables self-service features.
+          Select which Headscale user this identity should be linked to. This controls which nodes
+          they can manage and enables self-service features.
         </Text>
         {headscaleUsers.length === 0 ? (
           <Notice>All Headscale users are already linked to other accounts.</Notice>

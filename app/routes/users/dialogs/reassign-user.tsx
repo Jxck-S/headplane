@@ -66,17 +66,17 @@ function mapRoleToName(role: string) {
     case "admin":
       return {
         name: "Admin",
-        desc: "Can view the admin console, manage network, machine, and user settings.",
+        desc: "Can view the admin console, manage network, node, and user settings.",
       };
     case "network_admin":
       return {
         name: "Network Admin",
-        desc: "Can view the admin console and manage ACLs and network settings. Cannot manage machines or users.",
+        desc: "Can view the admin console and manage ACLs and network settings. Cannot manage nodes or users.",
       };
     case "it_admin":
       return {
         name: "IT Admin",
-        desc: "Can view the admin console and manage machines and users. Cannot manage ACLs or network settings.",
+        desc: "Can view the admin console and manage nodes and users. Cannot manage ACLs or network settings.",
       };
     case "auditor":
       return {
@@ -86,7 +86,7 @@ function mapRoleToName(role: string) {
     case "viewer":
       return {
         name: "Viewer",
-        desc: "Can view machines, users, and generate their own auth keys.",
+        desc: "Can view nodes, users, and generate their own auth keys.",
       };
     case "member":
       return {

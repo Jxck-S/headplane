@@ -42,7 +42,7 @@ export interface HeaderProps {
 }
 
 const tabs = [
-  { to: "/machines", icon: Server, label: "Machines", key: "machines" },
+  { to: "/machines", icon: Server, label: "Nodes", key: "machines" },
   { to: "/users", icon: Users, label: "Users", key: "users" },
   { to: "/acls", icon: Lock, label: "Access Control", key: "policy" },
   { to: "/app-connectors", icon: Waypoints, label: "App Connectors", key: "policy" },

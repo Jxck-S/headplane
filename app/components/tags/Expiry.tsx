@@ -18,11 +18,11 @@ export function ExpiryTag({ variant, expiry }: ExpiryTagProps) {
       content={
         variant === "expired" ? (
           <>
-            This machine is expired and will not be able to connect to the network. Re-authenticate
-            with Tailscale on the machine to re-enable it.
+            This node is expired and will not be able to connect to the network. Re-authenticate
+            with Tailscale on the node to re-enable it.
           </>
         ) : (
-          <>This machine has key expiry disabled and will never need to re-authenticate.</>
+          <>This node has key expiry disabled and will never need to re-authenticate.</>
         )
       }
     >

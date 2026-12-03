@@ -19,8 +19,8 @@ export default function DeleteUser({ user, machines, isOpen, setIsOpen }: Delete
         <Title>Delete {name}?</Title>
         {machines.length > 0 ? (
           <Text className="mb-6">
-            Users cannot be deleted if they have machines. Please delete or re-assign their machines
-            to other users before proceeding.
+            Users cannot be deleted if they have nodes. Please delete or re-assign their nodes to
+            other users before proceeding.
           </Text>
         ) : (
           <Text className="mb-6">

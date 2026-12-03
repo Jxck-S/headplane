@@ -19,7 +19,7 @@ export default function Delete({ machine, isOpen, setIsOpen }: DeleteProps) {
       <DialogPanel onSubmit={() => navigate("/machines")} variant="destructive">
         <Title>Remove {machine.givenName}</Title>
         <Text>
-          This machine will be permanently removed from your network. To re-add it, you will need to
+          This node will be permanently removed from your network. To re-add it, you will need to
           reauthenticate to your tailnet from the device.
         </Text>
         <input name="action_id" type="hidden" value="delete" />
