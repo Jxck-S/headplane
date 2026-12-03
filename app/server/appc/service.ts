@@ -5,7 +5,7 @@ import type { Machine } from "~/types";
 import log from "~/utils/log";
 
 import { analyzePolicy, hasMarkers, insertMarkers, type RenderInput, renderPolicy } from "./policy";
-import type { AppcState } from "./store";
+import type { AppcState, AppcStore } from "./store";
 
 export type SyncResult =
   | { status: "unchanged" | "updated" }
@@ -115,6 +115,41 @@ export async function initializeMarkers(api: HeadscaleClient): Promise<SyncResul
   if (next === text) return { status: "unchanged" };
   await api.policy.set(next);
   return { status: "updated" };
+}
+
+/**
+ * Re-syncs the policy periodically so the ACL region follows the routes
+ * the connector announces (nothing reports to Headplane any more).
+ * Writes only when the rendered text changes; never throws.
+ */
+export function startPeriodicSync(
+  api: HeadscaleClient,
+  store: AppcStore,
+  intervalMs = 60_000,
+): () => void {
+  let last = "";
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const state = await store.get();
+      if (Object.keys(state.apps).length === 0) return;
+      const r = await syncPolicy(api, state);
+      const msg = "message" in r ? `${r.status}: ${r.message}` : "";
+      if (r.status === "error" || (msg && msg !== last)) {
+        log.warn("api", "App Connectors: periodic sync: %s", msg);
+      }
+      last = msg;
+    } catch (error) {
+      log.warn("api", "App Connectors: periodic sync failed: %s", String(error));
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(() => void tick(), intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }
 
 export { analyzePolicy };
