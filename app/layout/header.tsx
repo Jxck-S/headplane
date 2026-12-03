@@ -37,6 +37,7 @@ const tabs = [
   { to: "/machines", label: "Machines", key: "machines" },
   { to: "/users", label: "Users", key: "users" },
   { to: "/acls", label: "Access controls", key: "policy" },
+  { to: "/app-connectors", label: "App connectors", key: "policy" },
   { to: "/dns", label: "DNS", key: "dns" },
   { to: "/settings", label: "Settings", key: "settings" },
 ] as const;

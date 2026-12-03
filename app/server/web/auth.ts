@@ -75,6 +75,8 @@ export interface AuthServiceOptions {
 
 export interface AuthService {
   registerRequestClientAddress(request: Request, address: string | undefined): void;
+  /** The TCP peer address of the request (not proxy headers). */
+  getRequestClientAddress(request: Request): string | undefined;
   require(request: Request): Promise<Principal>;
   requireCapability(request: Request, capabilities: Capabilities): Promise<Principal>;
   can(principal: Principal, capabilities: Capabilities): boolean;
@@ -784,6 +786,7 @@ export function createAuthService(opts: AuthServiceOptions): AuthService {
 
   return {
     registerRequestClientAddress,
+    getRequestClientAddress: (request: Request) => clientAddresses.get(request),
     require: require,
     requireCapability,
     can,
