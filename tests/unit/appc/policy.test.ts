@@ -10,6 +10,7 @@ import {
   ACL_BEGIN,
   parsePrefix,
   prefixContains,
+  renderApprovers,
   renderPolicy,
   type RenderInput,
 } from "~/server/appc/policy";
@@ -29,9 +30,9 @@ const base = `{
 
 const input: RenderInput = {
   apps: {
-    claude: { domains: ["*.claude.ai"], approve: ["160.79.104.0/21", "2607:6bc0::/32"] },
-    copilot: { domains: ["copilot.com"], approve: ["150.171.0.0/16"] },
-    gemini: { domains: ["gemini.google.com"], approve: ["142.250.0.0/15"], group: "other" },
+    claude: { domains: ["*.claude.ai"] },
+    copilot: { domains: ["copilot.com"] },
+    gemini: { domains: ["gemini.google.com"], group: "other" },
   },
   enabled: { default: ["1"], other: [] },
   nodeIps: {
@@ -49,7 +50,7 @@ const input: RenderInput = {
     "2607:6bc0::10/128",
     "150.171.110.180/32",
     "142.251.150.2/32",
-    "8.8.8.8/32", // host route outside every app range
+    "8.8.8.8/32",
   ],
   approver: "jack@",
 };
@@ -120,7 +121,7 @@ describe("markers", () => {
     expect(insertMarkers(out!)).toBe(out);
     const p = JSON.parse(hujsonToJson(renderPolicy(out!, input)!));
     expect(p.nodeAttrs.some((a: { app?: unknown }) => a.app)).toBe(true);
-    expect(p.autoApprovers.routes["160.79.104.0/21"]).toEqual(["jack@"]);
+    expect(p.autoApprovers.routes["0.0.0.0/0"]).toEqual(["jack@"]);
     return p;
   };
 
@@ -210,21 +211,26 @@ describe("prefixes", () => {
 describe("renderPolicy", () => {
   const rendered = () => JSON.parse(hujsonToJson(renderPolicy(insertMarkers(base)!, input)!));
 
-  test("renders one ACL rule per group with the connector routes in the group's ranges", () => {
+  test("renders one ACL rule per group with every host route the connector learned", () => {
     const p = rendered();
     expect(p.acls).toHaveLength(2);
     expect(p.acls[0]).toEqual({
       action: "accept",
       src: ["100.64.0.1/32", "fd7a:115c:a1e0::1/128"],
-      dst: ["150.171.110.180/32:*", "160.79.104.10/32:*", "2607:6bc0::10/128:*"],
+      dst: [
+        "8.8.8.8/32:*",
+        "142.251.150.2/32:*",
+        "150.171.110.180/32:*",
+        "160.79.104.10/32:*",
+        "2607:6bc0::10/128:*",
+      ],
     });
-    // group "other" (gemini) has no enabled devices -> no rule; approvers still cover it
+    // group "other" (gemini) has no enabled devices -> no rule. Approval is
+    // not per app: whatever the connector learns is approved, as in Tailscale.
     expect(p.autoApprovers.routes).toEqual({
       "10.0.0.0/8": ["jack@"],
-      "142.250.0.0/15": ["jack@"],
-      "150.171.0.0/16": ["jack@"],
-      "160.79.104.0/21": ["jack@"],
-      "2607:6bc0::/32": ["jack@"],
+      "0.0.0.0/0": ["jack@"],
+      "::/0": ["jack@"],
     });
   });
 
@@ -248,17 +254,9 @@ describe("renderPolicy", () => {
     ]);
   });
 
-  test("routes go to every group whose ranges contain them", () => {
+  test("every group with switched-on devices gets the learned routes", () => {
     const both: RenderInput = {
       ...input,
-      apps: {
-        ...input.apps,
-        gemini: {
-          domains: ["gemini.google.com"],
-          approve: ["142.250.0.0/15", "150.171.0.0/16"],
-          group: "other",
-        },
-      },
       enabled: { default: ["1"], other: ["2"] },
       connectors: ["tag:connector"],
     };
@@ -267,7 +265,13 @@ describe("renderPolicy", () => {
     expect(p.acls[1]).toEqual({
       action: "accept",
       src: ["100.64.0.2/32"],
-      dst: ["142.251.150.2/32:*", "150.171.110.180/32:*"],
+      dst: [
+        "8.8.8.8/32:*",
+        "142.251.150.2/32:*",
+        "150.171.110.180/32:*",
+        "160.79.104.10/32:*",
+        "2607:6bc0::10/128:*",
+      ],
     });
     expect(p.nodeAttrs).toHaveLength(2);
     expect(p.nodeAttrs[1].target).toEqual([
@@ -284,7 +288,7 @@ describe("renderPolicy", () => {
     ]);
   });
 
-  test("skips the ACL rule when the connector announces nothing in range", () => {
+  test("skips the ACL rule when the connector has learned no host routes", () => {
     const p = JSON.parse(
       hujsonToJson(renderPolicy(insertMarkers(base)!, { ...input, routes: ["192.168.1.0/24"] })!),
     );
@@ -316,5 +320,13 @@ describe("analyzePolicy", () => {
   test("lists tagOwners", () => {
     const a = analyzePolicy(`{"tagOwners": {"tag:connector": ["jack@"]}, "acls": []}`);
     expect(a.tags).toEqual(["tag:connector"]);
+  });
+});
+
+describe("renderApprovers", () => {
+  test("approves every route for the approver, and nothing without one", () => {
+    expect(renderApprovers(input)).toEqual(['"0.0.0.0/0": ["jack@"],', '"::/0": ["jack@"],']);
+    expect(renderApprovers({ ...input, approver: "" })).toEqual([]);
+    expect(renderApprovers({ ...input, apps: {} })).toEqual([]);
   });
 });
