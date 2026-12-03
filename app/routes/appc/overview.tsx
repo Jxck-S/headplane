@@ -8,7 +8,7 @@ import Input from "~/components/input";
 import List from "~/components/list";
 import PageHeader from "~/components/page-header";
 import Switch from "~/components/switch";
-import { DEFAULT_GROUP, groupOf, hostRoutesIn } from "~/server/appc/policy";
+import { ALL_ROUTES, DEFAULT_GROUP, groupOf, hostRoutesIn } from "~/server/appc/policy";
 import {
   analyzePolicy,
   connectorNodeIds,
@@ -56,20 +56,11 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const connectorNodes = nodes.filter((n) => connectorIds.includes(n.id));
   const announced = connectorNodes.flatMap((n) => n.availableRoutes ?? []);
   const approved = new Set(connectorNodes.flatMap((n) => n.approvedRoutes ?? []));
+  const learned = hostRoutesIn(announced, ALL_ROUTES);
 
   const apps = Object.entries(state.apps)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, def]) => {
-      const routes = hostRoutesIn(announced, def.approve);
-      return {
-        name,
-        group: groupOf(def),
-        domains: def.domains,
-        approve: def.approve,
-        announced: routes.length,
-        approved: routes.filter((r) => approved.has(r)).length,
-      };
-    });
+    .map(([name, def]) => ({ name, group: groupOf(def), domains: def.domains }));
 
   const nodeName = (n: (typeof nodes)[number]) => n.givenName || n.name;
   return {
@@ -84,16 +75,14 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       enabled: state.enabled[g] ?? [],
     })),
     apps,
+    learned: { total: learned.length, approved: learned.filter((r) => approved.has(r)).length },
     connectorNodes: connectorNodes.map((n) => ({
       id: n.id,
       name: nodeName(n),
       online: n.online,
       picked: state.connectorNodes.includes(n.id),
       advertising: advertising.has(n.id),
-      routes: hostRoutesIn(
-        n.availableRoutes ?? [],
-        Object.values(state.apps).flatMap((a) => a.approve),
-      ).length,
+      routes: hostRoutesIn(n.availableRoutes ?? [], ALL_ROUTES).length,
     })),
     nodes: nodes
       .map((n) => ({
@@ -114,8 +103,6 @@ function list(v: FormDataEntryValue | null): string[] {
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 }
-
-const CIDR = /^[0-9a-f.:]+\/\d{1,3}$/;
 
 export async function action({ request, context }: Route.ActionArgs) {
   const auth = context.get(authContext);
@@ -154,17 +141,13 @@ export async function action({ request, context }: Route.ActionArgs) {
           .toLowerCase();
         const group = String(form.get("group") ?? DEFAULT_GROUP);
         const domains = list(form.get("domains"));
-        const approve = list(form.get("approve"));
         if (!APP_NAME.test(name)) error = "App name: lowercase letters, digits and dashes.";
         else if (domains.length === 0) error = "Add at least one domain.";
         else if (domains.some((d) => !DOMAIN.test(d)))
           error = `Invalid domain: ${domains.find((d) => !DOMAIN.test(d))}`;
-        else if (approve.some((r) => !CIDR.test(r)))
-          error = `Invalid range: ${approve.find((r) => !CIDR.test(r))}`;
         else
           s.apps[name] = {
             domains,
-            approve,
             group: s.groups.includes(group) ? group : DEFAULT_GROUP,
           };
         return;
@@ -261,9 +244,6 @@ type AppView = {
   name: string;
   group: string;
   domains: string[];
-  approve: string[];
-  announced: number;
-  approved: number;
 };
 
 function AppForm(props: { app?: AppView; groups: string[]; disabled: boolean }) {
@@ -293,16 +273,6 @@ function AppForm(props: { app?: AppView; groups: string[]; disabled: boolean }) 
           defaultValue={props.app?.domains.join("\n")}
           name="domains"
           rows={Math.max(3, (props.app?.domains.length ?? 0) + 1)}
-        />
-      </label>
-      <label className="flex flex-col gap-1 text-sm font-medium">
-        Auto-approve ranges — CIDRs the app's IPs fall in (routes the connector learns inside them
-        are approved and handed to the group's devices)
-        <textarea
-          className={field}
-          defaultValue={props.app?.approve.join("\n")}
-          name="approve"
-          rows={Math.max(2, (props.app?.approve.length ?? 0) + 1)}
         />
       </label>
       {fetcher.data && !fetcher.data.ok && <p className="text-bad">{fetcher.data.message}</p>}
@@ -420,6 +390,11 @@ export default function Page({ loaderData: d }: Route.ComponentProps) {
 
       <section className="flex flex-col gap-2">
         <h2 className="text-lg font-semibold">Apps</h2>
+        <p className="text-muted text-sm">
+          The connector learns each app's addresses from the domains it resolves and advertises them
+          as routes; there are no IP ranges to keep up to date. {d.learned.total} route
+          {d.learned.total === 1 ? "" : "s"} learned · {d.learned.approved} approved.
+        </p>
         <List>
           {d.apps.map((a) => (
             <List.Item className="block p-0" key={a.name}>
@@ -432,11 +407,7 @@ export default function Page({ loaderData: d }: Route.ComponentProps) {
                       {a.domains.length > 3 ? ` +${a.domains.length - 3}` : ""}
                     </span>
                   </span>
-                  <span className="text-muted text-sm">
-                    {!single && `${a.group} · `}
-                    {a.announced} route{a.announced === 1 ? "" : "s"} announced · {a.approved}{" "}
-                    approved
-                  </span>
+                  {!single && <span className="text-muted text-sm">{a.group}</span>}
                 </summary>
                 <div className="flex flex-col gap-3 px-4 pb-4">
                   <AppForm app={a} disabled={ro} groups={groupNames} />

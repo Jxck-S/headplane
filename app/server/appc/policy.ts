@@ -10,12 +10,15 @@
 //     devices. target = those devices' tailnet IPs plus the connector
 //     node(s); app = one app-connector entry per app in the group.
 //   - acls: one rule per group: src = the switched-on devices, dst = the
-//     host routes the connector announces that fall inside the group's
-//     apps' approve ranges. Headscale only puts a subnet route in a node's
+//     host routes (/32, /128) the connector announces. Those are exactly
+//     the addresses its apps' domains resolved to, so no IP ranges are
+//     configured anywhere. Headscale only puts a subnet route in a node's
 //     netmap if an ACL lets the node reach it, so devices without the rule
 //     never get the routes.
-//   - autoApprovers.routes: each app's approve ranges -> the approver, so
-//     the connector's host routes are approved as they appear.
+//   - autoApprovers.routes: 0.0.0.0/0 and ::/0 -> the approver, as in
+//     Tailscale's app connector setup, so whatever the connector learns is
+//     approved as it appears. Headscale never lets a /0 auto-approver
+//     approve an exit route.
 //
 // Each region lives between marker comments and is replaced wholesale on
 // every sync; everything outside the markers is user-owned.
@@ -35,9 +38,11 @@ export const NODEATTRS_END = "// appc:nodeattrs:end";
 export const DEFAULT_GROUP = "default";
 export const APP_CONNECTORS_ATTR = "tailscale.com/app-connectors";
 
+/** Every route; the connector decides which addresses it learns. */
+export const ALL_ROUTES = ["0.0.0.0/0", "::/0"];
+
 export interface AppDefinition {
   domains: string[];
-  approve: string[];
   /** Group the app belongs to; devices are switched per group. */
   group?: string;
 }
@@ -189,14 +194,11 @@ function groupViews(input: RenderInput): GroupView[] {
   }));
 }
 
-/** One ACL rule per group that has switched-on devices and announced routes in its ranges. */
+/** One ACL rule per group that has switched-on devices, once the connector announces routes. */
 export function renderAclRules(input: RenderInput): string[] {
   const rules: string[] = [];
   for (const g of groupViews(input)) {
-    const dst = hostRoutesIn(
-      input.routes,
-      g.apps.flatMap(([, def]) => def.approve),
-    ).map((r) => `${r}:*`);
+    const dst = hostRoutesIn(input.routes, ALL_ROUTES).map((r) => `${r}:*`);
     if (g.src.length === 0 || dst.length === 0) continue;
     rules.push(
       `{ "action": "accept", "src": ${JSON.stringify(g.src)}, "dst": ${JSON.stringify(dst)} }, // group ${g.name}`,
@@ -232,14 +234,8 @@ export function renderNodeAttrs(input: RenderInput): string[] {
 }
 
 export function renderApprovers(input: RenderInput): string[] {
-  const ranges = new Set<string>();
-  for (const def of Object.values(input.apps)) {
-    for (const r of def.approve) ranges.add(r.trim());
-  }
-  return [...ranges]
-    .filter(Boolean)
-    .sort()
-    .map((r) => `${JSON.stringify(r)}: ${JSON.stringify([input.approver])},`);
+  if (!input.approver || Object.keys(input.apps).length === 0) return [];
+  return ALL_ROUTES.map((r) => `${JSON.stringify(r)}: ${JSON.stringify([input.approver])},`);
 }
 
 // MARK: Markers

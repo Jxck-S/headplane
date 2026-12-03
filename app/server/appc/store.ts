@@ -113,6 +113,8 @@ export function normalizeState(s: AppcState) {
   if (!Array.isArray(s.groups)) s.groups = [];
   if (!s.groups.includes(DEFAULT_GROUP)) s.groups.unshift(DEFAULT_GROUP);
   for (const def of Object.values(s.apps)) {
+    // Apps of earlier versions carried IP ranges; routes now follow the domains.
+    delete (def as { approve?: unknown }).approve;
     if (!s.groups.includes(groupOf(def))) def.group = DEFAULT_GROUP;
   }
   for (const group of Object.keys(s.enabled)) {
