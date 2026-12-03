@@ -8,8 +8,6 @@ export default [
   ...prefix("/api", [
     route("/info", "routes/util/info.ts"),
     route("/color-scheme", "routes/util/color-scheme.ts"),
-    route("/appc/config", "routes/appc/api-config.ts"),
-    route("/appc/learned", "routes/appc/api-learned.ts"),
     route("/appc/self", "routes/appc/api-self.ts"),
   ]),
   ...prefix("/events", [route("/live", "routes/util/live.ts")]),

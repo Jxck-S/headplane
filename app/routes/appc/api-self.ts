@@ -1,12 +1,13 @@
 // GET/POST /api/appc/self — lets a tailnet device see and switch its own apps.
 // The caller is identified by the TCP source address, which must be one of
 // a node's tailnet IPs; a device can only change its own entries.
+// Switching a group on adds the device to that group's app-connector
+// nodeAttrs target and to its ACL rule for the connector's routes.
 // POST body: { "on": true|false }                 (every group)
 //        or: { "groups": { "<group>": true|false } }
 import { data } from "react-router";
 
 import { syncPolicy } from "~/server/appc/service";
-import { normalizeGroups } from "~/server/appc/store";
 import { authContext } from "~/server/context";
 
 import type { Route } from "./+types/api-self";
@@ -25,13 +26,14 @@ async function caller(request: Request, context: Route.LoaderArgs["context"]) {
 
 function view(
   node: { id: string; givenName: string; name: string },
-  state: { groups: string[]; enabled: Record<string, string[]> },
+  state: { groups: string[]; enabled: Record<string, string[]>; connectorNodes: string[] },
 ) {
   const groups = Object.fromEntries(
     state.groups.map((g) => [g, (state.enabled[g] ?? []).includes(node.id)]),
   );
   return {
     node: { id: node.id, name: node.givenName || node.name },
+    connector: state.connectorNodes.includes(node.id),
     on: Object.values(groups).some(Boolean),
     groups,
   };
@@ -52,7 +54,6 @@ export async function action({ request, context }: Route.ActionArgs) {
     throw data({ error: "invalid JSON" }, 400);
   }
   const state = await appcStore(context).update((s) => {
-    normalizeGroups(s);
     const changes =
       typeof body.on === "boolean"
         ? Object.fromEntries(s.groups.map((g) => [g, body.on as boolean]))

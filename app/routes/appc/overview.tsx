@@ -9,10 +9,16 @@ import Switch from "~/components/switch";
 import TableList from "~/components/table-list";
 import Text from "~/components/text";
 import Title from "~/components/title";
-import { DEFAULT_GROUP, groupOf } from "~/server/appc/policy";
-import { analyzePolicy, initializeMarkers, readPolicy, syncPolicy } from "~/server/appc/service";
-import { APP_NAME, DOMAIN, GROUP_NAME, normalizeGroups, pruneLearned } from "~/server/appc/store";
-import { authContext, requestApiContext } from "~/server/context";
+import { DEFAULT_GROUP, groupOf, hostRoutesIn } from "~/server/appc/policy";
+import {
+  analyzePolicy,
+  connectorNodeIds,
+  initializeMarkers,
+  readPolicy,
+  syncPolicy,
+} from "~/server/appc/service";
+import { APP_NAME, CONNECTORS, DOMAIN, GROUP_NAME } from "~/server/appc/store";
+import { agentsContext, authContext, requestApiContext } from "~/server/context";
 import { Capabilities } from "~/server/web/roles";
 import cn from "~/utils/cn";
 
@@ -27,38 +33,77 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   }
   const canWrite = auth.can(principal, Capabilities.write_policy);
   const { api } = await context.get(requestApiContext)(request);
-  const [state, nodes, policy] = await Promise.all([
-    appcStore(context).get(),
-    api.nodes.list(),
-    readPolicy(api),
-  ]);
-  const view = structuredClone(state);
-  pruneLearned(view);
+  const state = await appcStore(context).get();
+  // Connector routes change without anything reporting to Headplane:
+  // re-sync on every page load (writes only when the policy text changes).
+  const sync = canWrite ? await syncPolicy(api, state).catch(() => null) : null;
+  const [nodes, policy] = await Promise.all([api.nodes.list(), readPolicy(api)]);
 
-  const apps = Object.entries(view.apps)
+  // Hostinfo (incl. AppConnector) is only available through the Headplane agent.
+  const agentsFeature = context.get(agentsContext);
+  const hostInfo =
+    agentsFeature.state === "enabled"
+      ? await agentsFeature.value.lookup(nodes.map((n) => n.nodeKey)).catch(() => ({}))
+      : {};
+  const advertising = new Set(
+    nodes
+      .filter(
+        (n) => (hostInfo as Record<string, { AppConnector?: boolean }>)[n.nodeKey]?.AppConnector,
+      )
+      .map((n) => n.id),
+  );
+
+  const connectorIds = connectorNodeIds(state, nodes);
+  const connectorNodes = nodes.filter((n) => connectorIds.includes(n.id));
+  const announced = connectorNodes.flatMap((n) => n.availableRoutes ?? []);
+  const approved = new Set(connectorNodes.flatMap((n) => n.approvedRoutes ?? []));
+
+  const apps = Object.entries(state.apps)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, def]) => ({
-      name,
-      group: groupOf(def),
-      domains: def.domains,
-      approve: def.approve,
-      learned: Object.keys(view.learned[name] ?? {}).length,
-    }));
+    .map(([name, def]) => {
+      const routes = hostRoutesIn(announced, def.approve);
+      return {
+        name,
+        group: groupOf(def),
+        domains: def.domains,
+        approve: def.approve,
+        announced: routes.length,
+        approved: routes.filter((r) => approved.has(r)).length,
+      };
+    });
 
+  const nodeName = (n: (typeof nodes)[number]) => n.givenName || n.name;
   return {
     canWrite,
-    token: canWrite ? state.token : null,
+    syncMessage: sync && "message" in sync && sync.status === "error" ? sync.message : null,
     approver: state.approver,
-    expireDays: state.expireDays,
-    lastReport: state.lastReport,
-    groups: view.groups.map((g) => ({
+    connectors: state.connectors,
+    agent: agentsFeature.state === "enabled",
+    groups: state.groups.map((g) => ({
       name: g,
       apps: apps.filter((a) => a.group === g).map((a) => a.name),
-      enabled: view.enabled[g] ?? [],
+      enabled: state.enabled[g] ?? [],
     })),
     apps,
+    connectorNodes: connectorNodes.map((n) => ({
+      id: n.id,
+      name: nodeName(n),
+      online: n.online,
+      picked: state.connectorNodes.includes(n.id),
+      advertising: advertising.has(n.id),
+      routes: hostRoutesIn(
+        n.availableRoutes ?? [],
+        Object.values(state.apps).flatMap((a) => a.approve),
+      ).length,
+    })),
     nodes: nodes
-      .map((n) => ({ id: n.id, name: n.givenName || n.name, user: n.user?.name ?? "" }))
+      .map((n) => ({
+        id: n.id,
+        name: nodeName(n),
+        user: n.user?.name ?? "",
+        connector: connectorIds.includes(n.id),
+        advertising: advertising.has(n.id),
+      }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     policy: { writable: policy.writable, ...analyzePolicy(policy.text) },
   };
@@ -93,7 +138,6 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   let error: string | null = null;
   const state = await store.update((s) => {
-    normalizeGroups(s);
     switch (intent) {
       case "toggle": {
         const group = String(form.get("group"));
@@ -129,7 +173,6 @@ export async function action({ request, context }: Route.ActionArgs) {
       case "delete-app": {
         const name = String(form.get("name"));
         delete s.apps[name];
-        delete s.learned[name];
         return;
       }
       case "add-group": {
@@ -144,15 +187,26 @@ export async function action({ request, context }: Route.ActionArgs) {
         const name = String(form.get("name"));
         if (name === DEFAULT_GROUP) return;
         s.groups = s.groups.filter((g) => g !== name);
-        delete s.enabled[name];
-        normalizeGroups(s); // its apps move to default
+        delete s.enabled[name]; // its apps move to default on normalize
         return;
       }
       case "settings": {
         const approver = String(form.get("approver") ?? "").trim();
-        const days = Number(form.get("expireDays"));
+        const connectors = String(form.get("connectors") ?? "").trim() || "*";
+        if (!CONNECTORS.test(connectors)) {
+          error = 'Connectors: "*" or a single tag like tag:connector.';
+          return;
+        }
         if (approver) s.approver = approver;
-        if (Number.isInteger(days) && days > 0 && days <= 30) s.expireDays = days;
+        s.connectors = connectors;
+        return;
+      }
+      case "connector-node": {
+        const node = String(form.get("node") ?? "");
+        const set = new Set(s.connectorNodes);
+        if (form.get("on") === "true" && node) set.add(node);
+        else set.delete(node);
+        s.connectorNodes = [...set].sort();
         return;
       }
       default:
@@ -209,7 +263,8 @@ type AppView = {
   group: string;
   domains: string[];
   approve: string[];
-  learned: number;
+  announced: number;
+  approved: number;
 };
 
 function AppForm(props: { app?: AppView; groups: string[]; disabled: boolean }) {
@@ -242,7 +297,8 @@ function AppForm(props: { app?: AppView; groups: string[]; disabled: boolean }) 
         />
       </label>
       <label className="flex flex-col gap-1 text-sm font-medium">
-        Auto-approve ranges — CIDRs the learned IPs fall in
+        Auto-approve ranges — CIDRs the app's IPs fall in (routes the connector learns inside them
+        are approved and handed to the group's devices)
         <textarea
           className={field}
           defaultValue={props.app?.approve.join("\n")}
@@ -286,8 +342,8 @@ export default function Page({ loaderData: d }: Route.ComponentProps) {
       )}
       {d.policy.writable && !d.policy.markers && (
         <Notice title="Policy not prepared" variant="warning">
-          App Connectors manages two marked sections of the policy (one in <Code>acls</Code>, one in{" "}
-          <Code>autoApprovers.routes</Code>).
+          App Connectors manages three marked sections of the policy: one in <Code>acls</Code>, one
+          in <Code>nodeAttrs</Code> and one in <Code>autoApprovers.routes</Code>.
           <div className="mt-2">
             <Button
               disabled={ro || fetcher.state !== "idle"}
@@ -304,6 +360,13 @@ export default function Page({ loaderData: d }: Route.ComponentProps) {
           Headscale a wildcard source includes all approved subnet routes, so it hands app routes to
           every device. Use explicit sources (e.g. <Code>autogroup:member</Code>,{" "}
           <Code>autogroup:tagged</Code>, LAN subnets).
+        </Notice>
+      )}
+      {d.syncMessage && <Notice variant="error">{d.syncMessage}</Notice>}
+      {d.connectors !== "*" && d.policy.parsed && !d.policy.tags.includes(d.connectors) && (
+        <Notice title="Connector tag not declared" variant="warning">
+          <Code>{d.connectors}</Code> is not in <Code>tagOwners</Code>; Headscale rejects
+          app-connector entries that name an undeclared tag.
         </Notice>
       )}
       {!d.approver && (
@@ -333,6 +396,7 @@ export default function Page({ loaderData: d }: Route.ComponentProps) {
             <TableList.Item className="px-4" key={n.id}>
               <span>
                 {n.name} <span className="text-sm text-mist-500">{n.user}</span>
+                {n.connector && <span className="ml-2 text-sm text-indigo-600">connector</span>}
               </span>
               <span className="flex gap-8">
                 {d.groups.map((g) => (
@@ -372,7 +436,8 @@ export default function Page({ loaderData: d }: Route.ComponentProps) {
                   </span>
                   <span className="text-sm text-mist-500">
                     {!single && `${a.group} · `}
-                    {a.learned} IP{a.learned === 1 ? "" : "s"}
+                    {a.announced} route{a.announced === 1 ? "" : "s"} announced · {a.approved}{" "}
+                    approved
                   </span>
                 </summary>
                 <div className="flex flex-col gap-3 px-4 pb-4">
@@ -440,17 +505,84 @@ export default function Page({ loaderData: d }: Route.ComponentProps) {
 
       <section className="flex flex-col gap-2">
         <h2 className="text-lg font-semibold">Connector</h2>
+        <Text className="text-sm text-mist-500">
+          Run <Code>tailscale set --advertise-connector</Code> on the connector. It receives the app
+          config through <Code>nodeAttrs</Code>, learns the apps' IPs from DNS and announces them as
+          routes; Headplane hands those routes to the switched-on devices.
+        </Text>
+        <TableList>
+          {d.connectorNodes.length === 0 && (
+            <TableList.Item className="px-4 text-sm text-mist-500">
+              No connector node picked
+              {d.connectors !== "*" && ` and no node tagged ${d.connectors}`}.
+            </TableList.Item>
+          )}
+          {d.connectorNodes.map((n) => (
+            <TableList.Item className="px-4" key={n.id}>
+              <span>
+                {n.name}
+                <span className="ml-3 text-sm text-mist-500">
+                  {n.online ? "online" : "offline"} · {n.routes} app route
+                  {n.routes === 1 ? "" : "s"}
+                  {n.advertising && " · advertises connector"}
+                  {!n.picked && ` · via ${d.connectors}`}
+                </span>
+              </span>
+              {n.picked && (
+                <Button
+                  disabled={ro}
+                  onClick={() =>
+                    fetcher.submit(
+                      { intent: "connector-node", node: n.id, on: "false" },
+                      { method: "POST" },
+                    )
+                  }
+                  variant="ghost"
+                >
+                  Remove
+                </Button>
+              )}
+            </TableList.Item>
+          ))}
+        </TableList>
+        <fetcher.Form className="flex items-end gap-2 sm:w-2/3" method="POST">
+          <input name="intent" type="hidden" value="connector-node" />
+          <input name="on" type="hidden" value="true" />
+          <label className="flex flex-1 flex-col gap-1 text-sm font-medium">
+            Add connector node
+            <select className={field} name="node">
+              {d.nodes
+                .filter((n) => !n.connector)
+                .sort((a, b) => Number(b.advertising) - Number(a.advertising))
+                .map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                    {n.advertising ? " (advertises connector)" : ""}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <Button disabled={ro} type="submit">
+            Add
+          </Button>
+        </fetcher.Form>
+        {!d.agent && (
+          <Text className="text-sm text-mist-500">
+            Connector detection needs the Headplane agent (it reads node hostinfo); pick the node
+            manually.
+          </Text>
+        )}
         <fetcher.Form className="flex flex-col gap-2 sm:w-2/3" method="POST">
           <input name="intent" type="hidden" value="settings" />
+          <Input
+            defaultValue={d.connectors}
+            label='Connectors: "*" (any advertising connector) or a tag (e.g. tag:connector)'
+            name="connectors"
+          />
           <Input
             defaultValue={d.approver}
             label="Auto-approver (e.g. jack@ or tag:connector)"
             name="approver"
-          />
-          <Input
-            defaultValue={String(d.expireDays)}
-            label="Forget learned IPs after (days)"
-            name="expireDays"
           />
           <div>
             <Button disabled={ro} type="submit">
@@ -458,18 +590,10 @@ export default function Page({ loaderData: d }: Route.ComponentProps) {
             </Button>
           </div>
         </fetcher.Form>
-        <Text>
-          Last report from the connector:{" "}
-          {d.lastReport ? new Date(d.lastReport * 1000).toLocaleString() : "never"}
+        <Text className="text-sm text-mist-500">
+          Devices switch themselves with <Code>POST api/appc/self</Code>{" "}
+          <Code>{'{"on": true}'}</Code> from their tailnet IP.
         </Text>
-        {d.token && (
-          <Text>
-            Connector token: <Code>{d.token}</Code>. The connector calls{" "}
-            <Code>GET api/appc/config</Code> and <Code>POST api/appc/learned</Code> with{" "}
-            <Code>Authorization: Bearer &lt;token&gt;</Code>. Devices switch themselves with{" "}
-            <Code>POST api/appc/self</Code> <Code>{'{"on": true}'}</Code> from their tailnet IP.
-          </Text>
-        )}
       </section>
     </div>
   );

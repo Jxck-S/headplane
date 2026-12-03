@@ -1,14 +1,17 @@
 // MARK: App Connectors — sync to Headscale policy
 
 import type { HeadscaleClient } from "~/server/headscale/api";
+import type { Machine } from "~/types";
 import log from "~/utils/log";
 
-import { analyzePolicy, hasMarkers, insertMarkers, renderPolicy } from "./policy";
-import { type AppcState, pruneLearned } from "./store";
+import { analyzePolicy, hasMarkers, insertMarkers, type RenderInput, renderPolicy } from "./policy";
+import type { AppcState } from "./store";
 
 export type SyncResult =
   | { status: "unchanged" | "updated" }
   | { status: "no-markers" | "no-policy" | "error"; message: string };
+
+type NodeLike = Pick<Machine, "id" | "ipAddresses" | "tags" | "availableRoutes">;
 
 /** Policy mode must be "database" for Headscale to accept writes through the API. */
 export async function readPolicy(
@@ -22,10 +25,31 @@ export async function readPolicy(
   }
 }
 
-export function nodeIpMap(
-  nodes: { id: string; ipAddresses: string[] }[],
-): Record<string, string[]> {
-  return Object.fromEntries(nodes.map((n) => [n.id, n.ipAddresses]));
+/**
+ * Connector node ids: the ones picked in the UI plus, when the connectors
+ * mode is a tag, every node carrying that tag.
+ */
+export function connectorNodeIds(state: AppcState, nodes: NodeLike[]): string[] {
+  const ids = new Set(state.connectorNodes.filter((id) => nodes.some((n) => n.id === id)));
+  if (state.connectors.startsWith("tag:")) {
+    for (const n of nodes) if (n.tags?.includes(state.connectors)) ids.add(n.id);
+  }
+  return [...ids].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+export function renderInput(state: AppcState, nodes: NodeLike[]): RenderInput {
+  const connectorNodes = connectorNodeIds(state, nodes);
+  return {
+    apps: state.apps,
+    enabled: state.enabled,
+    nodeIps: Object.fromEntries(nodes.map((n) => [n.id, n.ipAddresses])),
+    connectorNodes,
+    connectors: [state.connectors],
+    routes: nodes
+      .filter((n) => connectorNodes.includes(n.id))
+      .flatMap((n) => n.availableRoutes ?? []),
+    approver: state.approver,
+  };
 }
 
 let syncQueue: Promise<unknown> = Promise.resolve();
@@ -53,15 +77,7 @@ async function doSync(api: HeadscaleClient, state: AppcState): Promise<SyncResul
   }
 
   const nodes = await api.nodes.list();
-  const pruned = structuredClone(state);
-  pruneLearned(pruned);
-  const next = renderPolicy(text, {
-    apps: pruned.apps,
-    enabled: pruned.enabled,
-    learned: pruned.learned,
-    nodeIps: nodeIpMap(nodes),
-    approver: pruned.approver,
-  });
+  const next = renderPolicy(text, renderInput(state, nodes));
   if (next === null) {
     return { status: "no-markers", message: "App Connector markers are incomplete." };
   }
@@ -92,7 +108,8 @@ export async function initializeMarkers(api: HeadscaleClient): Promise<SyncResul
   if (next === null) {
     return {
       status: "error",
-      message: 'Could not find a multi-line "acls": [ block to place the markers in.',
+      message:
+        'Could not place the markers: need a multi-line "acls": [ block, and multi-line (or absent) autoApprovers.routes and nodeAttrs.',
     };
   }
   if (next === text) return { status: "unchanged" };
