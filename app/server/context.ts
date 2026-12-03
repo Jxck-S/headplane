@@ -4,6 +4,8 @@ import { createContext } from "react-router";
 
 import log from "~/utils/log";
 
+import { startPeriodicSync } from "./appc/service";
+import { AppcStore } from "./appc/store";
 import type { HeadplaneConfig } from "./config/config-schema";
 import { loadIntegration } from "./config/integration";
 import { createDbClient } from "./db/client.server";
@@ -99,6 +101,15 @@ export async function createAppContext(config: HeadplaneConfig) {
 
   function startServices() {
     auth.start();
+    // App Connectors: keep the policy's ACL region in step with the routes
+    // the connector announces. Needs Headplane's own API key.
+    if (headscaleApiKey) {
+      const stop = startPeriodicSync(
+        headscale.client(headscaleApiKey),
+        AppcStore.forDataPath(config.server.data_path),
+      );
+      disposers.push(stop);
+    }
   }
 
   async function dispose() {
