@@ -7,6 +7,7 @@ import {
   hujsonToJson,
   insertMarkers,
   NODEATTRS_BEGIN,
+  ACL_BEGIN,
   parsePrefix,
   prefixContains,
   renderPolicy,
@@ -108,6 +109,76 @@ describe("markers", () => {
     const out = insertMarkers(legacy)!;
     expect(hasMarkers(out)).toBe(true);
     expect(out.match(/appc:begin/g)).toHaveLength(1);
+  });
+
+  // Each policy must take markers, keep its own rules and render to valid
+  // JSON with the managed sections filled in.
+  const prepares = (policy: string) => {
+    const out = insertMarkers(policy);
+    expect(out).not.toBeNull();
+    expect(hasMarkers(out!)).toBe(true);
+    expect(insertMarkers(out!)).toBe(out);
+    const p = JSON.parse(hujsonToJson(renderPolicy(out!, input)!));
+    expect(p.nodeAttrs.some((a: { app?: unknown }) => a.app)).toBe(true);
+    expect(p.autoApprovers.routes["160.79.104.0/21"]).toEqual(["jack@"]);
+    return p;
+  };
+
+  test("insertMarkers handles a one-line empty routes block", () => {
+    const p = prepares(`{
+  "acls": [
+    {"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:self:*"]}
+  ],
+  "autoApprovers": {"routes": {}}
+}
+`);
+    expect(p.acls.at(-1)).toEqual({
+      action: "accept",
+      src: ["autogroup:member"],
+      dst: ["autogroup:self:*"],
+    });
+  });
+
+  test("insertMarkers handles one-line acls and routes with entries", () => {
+    const p = prepares(
+      `{"acls": [{"action": "accept", "src": ["a@"], "dst": ["a@:*"]}], "autoApprovers": {"routes": {"10.0.0.0/8": ["jack@"]}, "exitNode": ["jack@"]}, "nodeAttrs": [{"target": ["*"], "attr": ["funnel"]}]}`,
+    );
+    expect(p.autoApprovers.routes["10.0.0.0/8"]).toEqual(["jack@"]);
+    expect(p.autoApprovers.exitNode).toEqual(["jack@"]);
+    expect(p.nodeAttrs).toContainEqual({ target: ["*"], attr: ["funnel"] });
+    expect(p.acls).toContainEqual({ action: "accept", src: ["a@"], dst: ["a@:*"] });
+  });
+
+  test("insertMarkers adds routes to autoApprovers that has none", () => {
+    const p = prepares(`{
+  "acls": [
+  ],
+  "autoApprovers": {
+    "exitNode": ["jack@"],
+  },
+}
+`);
+    expect(p.autoApprovers.exitNode).toEqual(["jack@"]);
+  });
+
+  test("insertMarkers ignores look-alikes in comments and strings", () => {
+    const out = insertMarkers(`{
+  // "acls": [ is not here, nor "nodeAttrs": [
+  "groups": {"group:x": ["x \\" acls\\": [ y"]},
+  "acls": [
+    {"action": "accept", "src": ["*"], "dst": ["*:*"]},
+  ],
+}
+`)!;
+    expect(out.indexOf(ACL_BEGIN)).toBeGreaterThan(out.indexOf('"acls": ['));
+    expect(out).toContain('\n  // "acls": [ is not here, nor "nodeAttrs": [\n');
+    prepares(out);
+  });
+
+  test("insertMarkers creates acls when absent and refuses non-objects", () => {
+    prepares(`{}`);
+    expect(insertMarkers("")).toBeNull();
+    expect(insertMarkers("[]")).toBeNull();
   });
 });
 
